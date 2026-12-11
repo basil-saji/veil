@@ -37,6 +37,16 @@ webcam thread          UI thread (Qt)
   calibrated display plane when confident; otherwise falls back to a broad,
   conservative direction mask based on which side of the camera the observer is
   on. Multiple observers are combined with a soft union, never a harsh sum.
+  Region size, intensity and shape are driven by proximity, uncertainty and
+  the configured coverage limits.
+- **Proximity model** (`observer_proximity`): how dangerous an observer is is
+  not linear in metres. Two independent distance cues are combined
+  conservatively - metric depth from face geometry *and* the distance implied
+  by the observer's apparent face size relative to the primary user's - and
+  the closer of the two wins. A face that looks as large as the user's counts
+  as right beside them even when depth estimation is noisy, while a small,
+  distant face stays low. The falloff is quadratic around the user's own
+  distance, and proximity weights both mask intensity and region size.
 - **Decision logic** (`veil/decision.py`): continuous threat score with
   exponential smoothing and separate activation/deactivation delays, so brief
   dropouts or looks away do not flicker the overlay.
@@ -143,17 +153,18 @@ Shapes: radial, feathered rectangle, horizontal and vertical bands.
 test.bat
 ```
 
-70 automated tests cover mask generation (position, intensity, uncertainty,
-multi-observer union, shapes, coverage limits), decision hysteresis and delays,
-head-pose/gaze geometry, tracking/identity, the end-to-end pipeline, the
-compositor and settings. Everything runs without a webcam or a display.
+85 automated tests cover mask generation (position, intensity, uncertainty,
+proximity weighting, multi-observer union, shapes, coverage limits), decision
+hysteresis and delays, head-pose/gaze geometry and the proximity model,
+tracking/identity, the end-to-end pipeline, the compositor and settings.
+Everything runs without a webcam or a display.
 
 ## Verified vs. unverified
 
 Verified in this environment (1366x768, Intel UHD; the webcam streams but no
 person was available in front of it):
 
-- All 75 automated tests pass.
+- All 85 automated tests pass.
 - The overlay window is layered, transparent, tool-window, no-activate,
   topmost; hit-testing at screen centre returns the desktop window, not Veil;
   the foreground window is never the overlay.
@@ -167,9 +178,9 @@ person was available in front of it):
   source is gone and reconnects automatically when it returns.
 - Emergency pause releases the webcam and screen capture, hides the overlay,
   and resumes both on the next press.
-- Composition cost is ~20-30 ms at 640 px wide on the integrated GPU; the
-  overlay animates at up to 30 fps and is rate-limited when composition is
-  expensive.
+- Composition cost is ~25-40 ms at 640 px wide on the integrated GPU (blur /
+  combined / secure); the overlay animates at up to 30 fps and is rate-limited
+  when composition is expensive.
 
 Not verified here (no person available to sit in front of the webcam, one
 monitor):

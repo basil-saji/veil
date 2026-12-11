@@ -101,49 +101,50 @@ def _effect_rgb(frame: np.ndarray, mask: np.ndarray, params: EffectParams) -> tu
     f = frame
 
     if effect == "gradient_blur":
-        radius = 2.0 + intensity * 28.0
-        mild = _fast_blur(frame, radius * 0.35)
+        radius = 4.0 + intensity * 44.0
+        mild = _fast_blur(frame, radius * 0.45)
         strong = _fast_blur(frame, radius)
         blurred = _blend(mild, strong, m8)
         rgb = _blend(f, blurred, m8)
-        alpha = m
+        # Bias alpha upward so the core really obscures, not just tints.
+        alpha = np.clip(m * 1.25, 0.0, 1.0)
 
     elif effect == "gradient_dimming":
-        keep = np.repeat((1.0 - (0.15 + 0.75 * intensity) * m)[..., None], 3, axis=2).astype(np.float32)
+        keep = np.repeat((1.0 - (0.20 + 0.80 * intensity) * m)[..., None], 3, axis=2).astype(np.float32)
         dimmed = cv2.multiply(f, keep, dtype=cv2.CV_8U)
         # Slight desaturation in strongly dimmed areas reads as "obscured".
         gray3 = cv2.cvtColor(cv2.cvtColor(dimmed, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
-        rgb = _blend(dimmed, gray3, (0.4 * m).astype(np.float32))
-        alpha = m
+        rgb = _blend(dimmed, gray3, (0.5 * m).astype(np.float32))
+        alpha = np.clip(m * 1.2, 0.0, 1.0)
 
     elif effect == "adaptive_masking":
         bg = _fast_blur(frame, 18 + 30 * intensity)
         color = _mean_color(bg, _smoothstep(0.15, 0.75, m))
-        adapted = cv2.addWeighted(bg, 0.55, np.broadcast_to(color, f.shape).astype(np.uint8), 0.45, 0)
-        mix = _smoothstep(0.05, 0.85, m) * (0.55 + 0.45 * intensity)
+        adapted = cv2.addWeighted(bg, 0.45, np.broadcast_to(color, f.shape).astype(np.uint8), 0.55, 0)
+        mix = _smoothstep(0.05, 0.85, m) * (0.7 + 0.3 * intensity)
         rgb = _blend(f, adapted, mix)
-        alpha = np.clip(_smoothstep(0.02, 0.8, m) * 1.1, 0.0, 1.0)
+        alpha = np.clip(_smoothstep(0.02, 0.8, m) * 1.25, 0.0, 1.0)
 
     elif effect == "combined":
-        radius = 2.0 + intensity * 26.0
+        radius = 4.0 + intensity * 40.0
         blurred = _fast_blur(frame, radius)
         rgb = _blend(f, blurred, m8)
-        dim = 1.0 - (0.1 + 0.45 * intensity) * m
+        dim = 1.0 - (0.15 + 0.55 * intensity) * m
         rgb = (rgb.astype(np.float32) * dim[..., None]).clip(0, 255).astype(np.uint8)
-        alpha = m
+        alpha = np.clip(m * 1.25, 0.0, 1.0)
 
     elif effect == "secure_masking":
         bg = _fast_blur(frame, 24)
-        color = _mean_color(bg, _smoothstep(0.1, 0.8, m)) * 0.45
-        hard = _smoothstep(0.15, 0.65, m)
+        color = _mean_color(bg, _smoothstep(0.1, 0.8, m)) * 0.35
+        hard = _smoothstep(0.05, 0.45, m)
         solid = np.broadcast_to(color, f.shape).clip(0, 255).astype(np.uint8)
         rgb = _blend(f, solid, hard)
-        alpha = np.clip(hard * 1.15, 0.0, 1.0)
+        alpha = np.clip(hard * 1.3, 0.0, 1.0)
 
     else:  # unknown effect: conservative dim blur
-        blurred = _fast_blur(frame, 20)
+        blurred = _fast_blur(frame, 24)
         rgb = _blend(f, blurred, m8)
-        alpha = m
+        alpha = np.clip(m * 1.2, 0.0, 1.0)
 
     return rgb, np.clip(alpha, 0.0, 1.0).astype(np.float32)
 

@@ -51,7 +51,7 @@ class Settings:
 
     # --- detection ------------------------------------------------------
     detection_sensitivity: float = 0.5   # 0..1, maps to min face confidence
-    observer_distance_threshold_m: float = 1.2  # observers farther than this are ignored
+    observer_distance_threshold_m: float = 1.5  # observers farther than this are ignored
     gaze_sensitivity: float = 0.5        # 0..1, how readily "looking at screen" is accepted
     head_pose_sensitivity: float = 0.5   # 0..1, tolerance for head rotation
     identity_match_threshold: float = 0.62
@@ -63,10 +63,10 @@ class Settings:
 
     # --- appearance -----------------------------------------------------
     effect: str = "gradient_blur"
-    blur_intensity: float = 0.7      # 0..1
-    gradient_softness: float = 0.6   # 0..1
-    min_coverage: float = 0.15       # fraction of screen width
-    max_coverage: float = 0.85
+    blur_intensity: float = 0.8      # 0..1
+    gradient_softness: float = 0.55  # 0..1
+    min_coverage: float = 0.25       # fraction of screen width
+    max_coverage: float = 0.95
     mask_shape: str = "radial"
     animation_speed: float = 0.5     # 0..1, higher is snappier
     capture_fps: int = 20           # screen capture/refresh rate while protecting

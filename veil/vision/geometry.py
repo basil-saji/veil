@@ -158,6 +158,42 @@ def estimate_distance_fallback(points_px: np.ndarray, K: np.ndarray) -> float:
     return float(focal * _AVG_IPD_M / max(ipd_px, 1e-3))
 
 
+def apparent_scale_distance(face_width_px: float, reference_width_px: float, reference_distance_m: float) -> float:
+    """Distance implied by apparent face size relative to a reference face.
+
+    Adult faces have roughly the same physical width, so a face appearing half
+    as wide as the reference is about twice as far from the camera.  This is an
+    independent estimate from PnP depth and is far more stable when the
+    observer stands next to the user (perspective makes them look the same
+    size).  Returns ``inf`` when no reference is available.
+    """
+    if face_width_px <= 1.0 or reference_width_px <= 1.0 or reference_distance_m <= 0.05:
+        return float("inf")
+    return float(reference_distance_m * reference_width_px / face_width_px)
+
+
+def observer_proximity(
+    distance_m: float,
+    reference_distance_m: float = 0.55,
+    face_width_px: float = 0.0,
+    reference_width_px: float = 0.0,
+) -> float:
+    """Non-linear 0..1 proximity of an observer to the primary user.
+
+    Two independent distance cues are combined conservatively - the *closer*
+    one wins - so a face that looks as large as the user's counts as near
+    even when metric depth is noisy, and a far, small face counts as far even
+    if PnP underestimates.  The falloff is quadratic around the user's own
+    distance rather than linear in absolute metres.
+    """
+    d_apparent = apparent_scale_distance(face_width_px, reference_width_px, reference_distance_m)
+    d_eff = min(distance_m, d_apparent) if math.isfinite(d_apparent) else distance_m
+    if d_eff <= 0.0:
+        return 1.0
+    gap = max(0.0, d_eff - reference_distance_m)
+    return float(1.0 / (1.0 + (gap / 0.55) ** 2))
+
+
 def gaze_from_eyes(points_px: np.ndarray, pose: HeadPose, iris_available: bool) -> tuple[np.ndarray, float]:
     """Approximate gaze direction in camera coordinates.
 

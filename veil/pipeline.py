@@ -7,6 +7,7 @@ synthetic snapshots.  The overlay controller consumes the produced
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -22,6 +23,7 @@ from .privacy.masks import (
     uncertainty_from_observers,
 )
 from .util import clamp
+from .vision.geometry import apparent_scale_distance, observer_proximity
 from .vision.webcam import TrackInfo, VisionSnapshot
 
 
@@ -56,14 +58,31 @@ def observer_attention(track: TrackInfo, settings: Settings) -> float:
     return clamp(looking * yaw_factor * pitch_factor * conf_factor, 0.0, 1.0)
 
 
-def track_to_estimate(track: TrackInfo, settings: Settings, screen_w_px: int, screen_h_px: int) -> ObserverEstimate:
+def track_to_estimate(
+    track: TrackInfo,
+    settings: Settings,
+    screen_w_px: int,
+    screen_h_px: int,
+    reference_distance_m: float = 0.55,
+    reference_width_px: float = 0.0,
+) -> ObserverEstimate:
     """Convert a tracked observer to a screen-space estimate.
 
     Uses the projected gaze intersection when it exists and is confident;
     otherwise falls back to the observer's side of the camera view mapped to
     the screen, which is conservative but direction-correct.
+
+    ``reference_distance_m`` / ``reference_width_px`` describe the primary
+    user's face when visible.  They let us estimate proximity from apparent
+    face size as well as metric depth.
     """
     attention = observer_attention(track, settings)
+    face_width_px = float(track.bbox[2])
+    proximity = observer_proximity(
+        track.distance_m, reference_distance_m, face_width_px, reference_width_px
+    )
+    apparent = apparent_scale_distance(face_width_px, reference_width_px, reference_distance_m)
+    effective_distance = min(track.distance_m, apparent) if math.isfinite(apparent) else track.distance_m
 
     # Camera image is mirrored by default: a face on the right of the image is
     # actually on the user's left. Mirror back so screen x matches the observer.
@@ -90,8 +109,9 @@ def track_to_estimate(track: TrackInfo, settings: Settings, screen_w_px: int, sc
         y=clamp(y, 0.0, 1.0),
         confidence=conf,
         attention=attention,
-        distance_m=float(track.distance_m),
+        distance_m=float(effective_distance),
         spread=spread,
+        proximity=proximity,
         side=side,
         track_id=track.id,
     )
@@ -126,14 +146,20 @@ class PrivacyPipeline:
 
     def process(self, snapshot: VisionSnapshot, now: float) -> PipelineOutput:
         s = self.settings
+        primary = next((t for t in snapshot.faces if t.is_primary), None)
+        reference_distance = primary.distance_m if primary is not None and primary.distance_m > 0.1 else 0.55
+        reference_width = float(primary.bbox[2]) if primary is not None else 0.0
         observers: list[ObserverEstimate] = []
         for track in snapshot.faces:
             if track.is_primary:
                 continue
-            if track.distance_m > s.observer_distance_threshold_m * 1.5:
-                # Clearly beyond the configured range: ignore entirely.
+            est = track_to_estimate(
+                track, s, s.capture_width, s.capture_height, reference_distance, reference_width
+            )
+            # Ignore clearly distant faces *unless* they look large next to the
+            # user (apparent-size proximity) - distance alone is not reliable.
+            if est.distance_m > s.observer_distance_threshold_m * 1.5 and est.proximity < 0.3:
                 continue
-            est = track_to_estimate(track, s, s.capture_width, s.capture_height)
             observers.append(est)
 
         # Without calibration every face is indistinguishable from the user,
@@ -147,7 +173,8 @@ class PrivacyPipeline:
         fallback = [
             ObserverEstimate(
                 x=o.x, y=0.5, confidence=o.confidence, attention=o.attention,
-                distance_m=o.distance_m, spread=0.65, side=o.side, track_id=o.track_id,
+                distance_m=o.distance_m, spread=0.65, proximity=o.proximity,
+                side=o.side, track_id=o.track_id,
             )
             for o in observers
         ]
@@ -159,7 +186,7 @@ class PrivacyPipeline:
             merged = [
                 ObserverEstimate(
                     x=0.5, y=0.55, confidence=0.5, attention=1.0,
-                    distance_m=1.0, spread=0.45, side="center", track_id=0,
+                    distance_m=1.0, spread=0.45, proximity=0.5, side="center", track_id=0,
                 )
             ]
 

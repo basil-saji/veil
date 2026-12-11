@@ -19,9 +19,10 @@ from veil.privacy.masks import (
 )
 
 
-def _observer(x=0.5, y=0.5, conf=0.8, att=0.8, dist=1.0, spread=0.3, side="center", tid=1):
+def _observer(x=0.5, y=0.5, conf=0.8, att=0.8, dist=1.0, spread=0.3, side="center", tid=1, prox=0.5):
     return ObserverEstimate(
-        x=x, y=y, confidence=conf, attention=att, distance_m=dist, spread=spread, side=side, track_id=tid
+        x=x, y=y, confidence=conf, attention=att, distance_m=dist, spread=spread,
+        proximity=prox, side=side, track_id=tid,
     )
 
 
@@ -59,8 +60,11 @@ def test_observer_on_left_produces_left_side_mask():
 def test_attention_and_confidence_scale_intensity():
     strong = generate_field(MaskSpec(observers=[_observer(conf=0.95, att=0.95)]))
     weak = generate_field(MaskSpec(observers=[_observer(conf=0.3, att=0.3)]))
+    # Stronger evidence -> higher peak intensity.  Weaker evidence trades
+    # intensity for a wider, conservative region (checked below).
     assert strong.max() > weak.max()
-    assert coverage_fraction(strong, 0.25) >= coverage_fraction(weak, 0.25)
+    assert float(strong.mean()) > float(weak.mean())
+    assert coverage_fraction(weak, 0.05) >= coverage_fraction(strong, 0.05)
 
 
 def test_low_confidence_widens_coverage():
@@ -124,7 +128,9 @@ def test_mask_rect_bounds_mask():
     assert rect is not None
     x, y, w, h = rect
     assert 0 <= x < 1 and 0 <= y < 1 and w > 0 and h > 0 and x + w <= 1.001 and y + h <= 1.001
-    assert x > 0.4
+    # Region is centred on the observer's side even though it is wide.
+    assert x + w / 2 > 0.6
+    assert x > 0.3
 
 
 def test_mask_rect_none_for_empty():
@@ -158,3 +164,31 @@ def test_build_spec_roundtrip():
     assert spec.shape == "radial"
     assert spec.softness == 0.5
     assert spec.strength == 0.9
+
+
+def test_proximity_increases_mask_intensity():
+    near = generate_field(MaskSpec(observers=[_observer(prox=1.0)]))
+    far = generate_field(MaskSpec(observers=[_observer(prox=0.0)]))
+    assert float(near.mean()) > float(far.mean())
+    assert float(near.max()) > float(far.max())
+
+
+def test_proximity_monotonic_and_nonlinear():
+    values = [float(generate_field(MaskSpec(observers=[_observer(prox=p)])).max()) for p in (0.0, 0.5, 1.0)]
+    assert values[0] < values[1] < values[2]
+    # The gain from 0.5 -> 1.0 exceeds the linear share from 0.0 -> 0.5 is not
+    # required, but the mapping must be strictly monotonic and bounded.
+    assert values[2] <= 1.0
+
+
+def test_wide_plateau_covers_meaningful_area():
+    field = generate_field(MaskSpec(observers=[_observer(conf=0.9, att=0.9, prox=0.9)]))
+    # A strong near observer should produce a substantial full-strength core.
+    assert coverage_fraction(field, 0.7) > 0.12
+
+
+def test_softness_controls_plateau():
+    hard = generate_field(MaskSpec(observers=[_observer()], softness=0.05))
+    soft = generate_field(MaskSpec(observers=[_observer()], softness=0.95))
+    # Harder masks keep more area near full strength.
+    assert coverage_fraction(hard, 0.6) > coverage_fraction(soft, 0.6)

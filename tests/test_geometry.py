@@ -10,6 +10,7 @@ import pytest
 from veil.vision.geometry import (
     HeadPose,
     angle_between,
+    apparent_scale_distance,
     camera_matrix,
     display_size_m,
     estimate_distance_fallback,
@@ -17,6 +18,7 @@ from veil.vision.geometry import (
     gaze_from_eyes,
     landmarks_to_image_points,
     looking_at_screen_score,
+    observer_proximity,
     observer_side,
     project_to_screen,
     smoothstep,
@@ -123,3 +125,51 @@ def test_observer_side_classification():
     assert observer_side(0.1) == "left"
     assert observer_side(0.5) == "center"
     assert observer_side(0.9) == "right"
+
+
+def test_apparent_scale_distance_inverts_with_size():
+    # Half as wide -> twice as far.
+    assert apparent_scale_distance(60.0, 120.0, 0.6) == pytest.approx(1.2)
+    assert apparent_scale_distance(120.0, 120.0, 0.6) == pytest.approx(0.6)
+    # No reference face -> unknown distance.
+    assert math.isinf(apparent_scale_distance(60.0, 0.0, 0.6))
+    assert math.isinf(apparent_scale_distance(0.0, 120.0, 0.6))
+
+
+def test_proximity_is_maximal_at_user_distance():
+    assert observer_proximity(0.6, 0.6, 120.0, 120.0) == pytest.approx(1.0)
+    # Closer than the user is still maximally dangerous.
+    assert observer_proximity(0.3, 0.6, 160.0, 120.0) == pytest.approx(1.0)
+
+
+def test_proximity_decays_quadratically_not_linearly():
+    near = observer_proximity(1.0, 0.55)
+    mid = observer_proximity(1.5, 0.55)
+    far = observer_proximity(2.5, 0.55)
+    assert near > mid > far
+    # Quadratic falloff: at twice the gap the score is roughly a quarter.
+    gap1 = observer_proximity(0.55 + 0.55, 0.55)
+    gap2 = observer_proximity(0.55 + 1.10, 0.55)
+    assert gap1 == pytest.approx(0.5, abs=0.01)
+    assert gap2 == pytest.approx(0.2, abs=0.01)
+
+
+def test_proximity_trusts_apparent_size_over_noisy_depth():
+    # PnP claims 2 m, but the face is as wide as the user's at 0.6 m -> near.
+    by_size = observer_proximity(2.0, 0.6, 120.0, 120.0)
+    by_depth = observer_proximity(2.0, 0.6)
+    assert by_size > by_depth
+    assert by_size == pytest.approx(1.0)
+
+
+def test_proximity_far_small_face_stays_low():
+    # A face a third of the user's width implies ~3x their distance: clearly far.
+    assert observer_proximity(2.0, 0.6, 40.0, 120.0) < 0.2
+    # Half the width is ~2x the distance: moderate, not maximal.
+    moderate = observer_proximity(2.0, 0.6, 60.0, 120.0)
+    assert 0.3 < moderate < 0.6
+
+
+def test_proximity_without_reference_uses_depth():
+    assert observer_proximity(0.55, 0.55) == pytest.approx(1.0)
+    assert observer_proximity(3.0, 0.55) < 0.1

@@ -27,8 +27,9 @@ class ObserverEstimate:
     y: float                 # 0..1 vertical focus on screen
     confidence: float        # 0..1 how sure we are they look at the screen
     attention: float         # 0..1 how strongly they look at the screen
-    distance_m: float = 1.0
+    distance_m: float = 1.0   # effective distance (metric and apparent, whichever is closer)
     spread: float = 0.35     # 0..1 uncertainty -> broader region
+    proximity: float = 0.5   # 0..1 how close they are to the primary user
     side: str = "center"
     track_id: int = 0
 
@@ -43,17 +44,29 @@ class MaskSpec:
     strength: float = 1.0
 
 
-def _coverage_radius(distance_m: float, spread: float, min_cov: float, max_cov: float) -> tuple[float, float]:
+def _coverage_radius(
+    distance_m: float, spread: float, min_cov: float, max_cov: float, proximity: float = 0.5
+) -> tuple[float, float]:
     """Half-width/height (fractions) of an observer's region.
 
-    Closer observers see a smaller angular slice of the screen, so their region
-    is tighter; distant ones get a broader, conservative region.  Uncertainty
-    (``spread``) widens everything.
+    Distant or uncertain observers get a broad, conservative region; a nearby,
+    well-tracked observer gets a slightly tighter but much stronger one.  The
+    base is deliberately generous: an observer's attention region is large
+    compared to a single eye fixation.
     """
-    base = 0.18 + 0.10 * clamp(distance_m, 0.3, 3.0) + 0.30 * clamp(spread, 0.0, 1.0)
+    base = 0.30 + 0.08 * clamp(distance_m, 0.3, 3.0) + 0.36 * clamp(spread, 0.0, 1.0)
+    base *= 1.0 - 0.15 * clamp(proximity, 0.0, 1.0)
     half_w = clamp(base, min_cov * 0.5, max_cov * 0.5)
-    half_h = clamp(base * 0.9, min_cov * 0.5, max_cov * 0.5)
+    half_h = clamp(base * 0.88, min_cov * 0.5, max_cov * 0.5)
     return half_w, half_h
+
+
+def _plateau(soft: float) -> float:
+    """Radius (fraction of the region) that stays at full strength.
+
+    Softer masks keep a smaller plateau and a longer feather.
+    """
+    return clamp(0.95 - 0.60 * clamp(soft, 0.0, 1.0), 0.20, 0.95)
 
 
 def _radial(
@@ -62,8 +75,7 @@ def _radial(
     dx = (field_x - cx) / max(hw, 1e-4)
     dy = (field_y - cy) / max(hh, 1e-4)
     r = np.sqrt(dx * dx + dy * dy)
-    inner = max(0.05, 1.0 - soft)
-    return 1.0 - _smoothstep(inner, 1.0, r)
+    return 1.0 - _smoothstep(_plateau(soft), 1.0, r)
 
 
 def _feathered_rect(
@@ -72,8 +84,7 @@ def _feathered_rect(
     dx = np.abs(field_x - cx) / max(hw, 1e-4)
     dy = np.abs(field_y - cy) / max(hh, 1e-4)
     edge = np.maximum(dx, dy)
-    inner = max(0.05, 1.0 - soft)
-    return 1.0 - _smoothstep(inner, 1.0, edge)
+    return 1.0 - _smoothstep(_plateau(soft), 1.0, edge)
 
 
 def _horizontal(
@@ -81,16 +92,14 @@ def _horizontal(
 ) -> np.ndarray:
     # Soft band around the observer's x, full height.
     dx = np.abs(field_x - cx) / max(hw, 1e-4)
-    inner = max(0.05, 1.0 - soft)
-    return 1.0 - _smoothstep(inner, 1.0, dx)
+    return 1.0 - _smoothstep(_plateau(soft), 1.0, dx)
 
 
 def _vertical(
     field_x: np.ndarray, field_y: np.ndarray, cx: float, cy: float, hw: float, hh: float, soft: float
 ) -> np.ndarray:
     dy = np.abs(field_y - cy) / max(hh, 1e-4)
-    inner = max(0.05, 1.0 - soft)
-    return 1.0 - _smoothstep(inner, 1.0, dy)
+    return 1.0 - _smoothstep(_plateau(soft), 1.0, dy)
 
 
 _SHAPES = {
@@ -122,10 +131,20 @@ def generate_field(spec: MaskSpec, width: int = FIELD_W, height: int = FIELD_H) 
     for obs in spec.observers:
         conf = clamp(obs.confidence, 0.0, 1.0)
         attention = clamp(obs.attention, 0.0, 1.0)
-        weight = clamp(0.35 + 0.65 * attention, 0.0, 1.0) * clamp(0.3 + 0.7 * conf, 0.0, 1.0)
+        prox = clamp(obs.proximity, 0.0, 1.0)
+        # Threat combines how strongly they look, how sure we are, and how
+        # close they are to the user.  A nearby observer who glances at the
+        # screen is far more dangerous than a distant one.
+        weight = (
+            clamp(0.55 + 0.45 * attention, 0.0, 1.0)
+            * clamp(0.45 + 0.55 * prox, 0.0, 1.0)
+            * clamp(0.55 + 0.45 * conf, 0.0, 1.0)
+        )
         if weight < 0.02:
             continue
-        hw, hh = _coverage_radius(obs.distance_m, obs.spread, spec.min_coverage, spec.max_coverage)
+        hw, hh = _coverage_radius(
+            obs.distance_m, obs.spread, spec.min_coverage, spec.max_coverage, prox
+        )
         # Low confidence widens the region conservatively.
         widen = 1.0 + (1.0 - conf) * 0.6
         hw *= widen
@@ -223,8 +242,8 @@ def combine_projected_and_fallback(
             merged.append(
                 ObserverEstimate(
                     x=p.x, y=p.y, confidence=p.confidence, attention=p.attention,
-                    distance_m=p.distance_m, spread=max(p.spread, 0.6), side=p.side,
-                    track_id=p.track_id,
+                    distance_m=p.distance_m, spread=max(p.spread, 0.6),
+                    proximity=p.proximity, side=p.side, track_id=p.track_id,
                 )
             )
     known = {o.track_id for o in merged}
