@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 
 from veil.config import Settings
 from veil.decision import ProtectionState
@@ -72,6 +73,18 @@ def test_observer_looking_away_fades():
     for i in range(1, 30):
         out = p.process(_snapshot([_track(primary=True), _track(looking=0.02)]), 0.1 + i * 0.05)
     assert not out.protect
+
+
+def test_brief_observer_dropout_keeps_existing_mask_while_fading():
+    p = _pipeline()
+    detected = _snapshot([_track(primary=True), _track(sx=0.85, sy=0.5, sc=0.8, bx=500.0)])
+    active = p.process(detected, 0.1)
+    fading = p.process(_snapshot([_track(primary=True)]), 0.15)
+
+    assert active.protect and fading.protect
+    assert fading.status == "fading"
+    assert fading.mask.max() > 0.1
+    assert fading.mask.sum() == pytest.approx(active.mask.sum(), rel=0.15)
 
 
 def test_multiple_observers_combine():

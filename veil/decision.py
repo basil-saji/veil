@@ -23,7 +23,7 @@ class ProtectionState(str, Enum):
 
 @dataclass
 class DecisionConfig:
-    activation_delay_s: float = 0.6
+    activation_delay_s: float = 0.1
     deactivation_delay_s: float = 1.5
     low_confidence_threshold: float = 0.35
     min_attention: float = 0.35

@@ -204,7 +204,7 @@ class PrivacyPipeline:
 
         if decision.protect and active_observers:
             spec = build_spec(
-                merged,
+                active_observers,
                 shape=s.mask_shape,
                 softness=s.gradient_softness,
                 min_coverage=s.min_coverage,

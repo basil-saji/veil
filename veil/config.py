@@ -57,13 +57,13 @@ class Settings:
     identity_match_threshold: float = 0.62
 
     # --- decisions ------------------------------------------------------
-    activation_delay_s: float = 0.6
+    activation_delay_s: float = 0.1
     deactivation_delay_s: float = 1.5
     low_confidence_threshold: float = 0.35
 
     # --- appearance -----------------------------------------------------
     effect: str = "gradient_blur"
-    blur_intensity: float = 0.8      # 0..1
+    blur_intensity: float = 1.0      # 0..1
     gradient_softness: float = 0.55  # 0..1
     min_coverage: float = 0.25       # fraction of screen width
     max_coverage: float = 0.95
