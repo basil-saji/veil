@@ -1,0 +1,8 @@
+# Runtime and build artifacts
+.venv/
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+.pytest_cache/

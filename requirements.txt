@@ -1,0 +1,12 @@
+# Veil dependencies (Windows, Python 3.10-3.12).
+#
+# Pins are mutually compatible: mediapipe 0.10.21 requires numpy<2, and the
+# OpenCV builds below are the last that support numpy 1.26.
+mediapipe==0.10.21
+opencv-python==4.11.0.86
+opencv-contrib-python==4.11.0.86
+numpy==1.26.4
+PySide6==6.8.3
+mss==10.0.0
+windows-capture==2.0.1
+pytest==8.3.5
